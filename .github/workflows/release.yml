@@ -12,7 +12,7 @@ permissions:
 jobs:
   build-macos:
     name: Build macOS (arm64)
-    runs-on: macos-15
+    runs-on: macos-latest
 
     steps:
       - name: Checkout repository

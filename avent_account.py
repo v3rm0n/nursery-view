@@ -1,11 +1,12 @@
 """Account sign-in through the pinned AventProxy client."""
+import asyncio
 import ssl
 
 import aiohttp
 import certifi
 
 from api import PhilipsAventAPI, TuyaAPIError
-from const import TUYA_APP_KEY, TUYA_PACKAGE_NAME, TUYA_SIGNING_KEY
+from const import DPS_TEMPERATURE, TUYA_APP_KEY, TUYA_PACKAGE_NAME, TUYA_SIGNING_KEY
 from payload import build_bridge_config
 from region import api_host, api_url_for_host, hosts_from_domain, is_wrong_data_center, login_candidates
 
@@ -60,3 +61,13 @@ async def verify(email, password, code, challenge):
         if not config["cameras"]:
             raise ValueError("No cameras appeared in this Baby Monitor+ account.")
         return config
+
+
+async def read_temperature(config, camera_id):
+    async with session() as http:
+        api = PhilipsAventAPI(http, sid=config["sid"], device_id=config["device_id"],
+                              api_url=api_url_for_host(config["api_host"]))
+        device = await asyncio.wait_for(api.get_device(camera_id), timeout=5)
+        raw = device.get("dps", {}).get(DPS_TEMPERATURE)
+        if type(raw) is int:
+            return raw / 100.0

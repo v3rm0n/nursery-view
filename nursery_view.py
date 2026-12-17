@@ -8,12 +8,12 @@ import tempfile
 import time
 
 from keyring.backends.macOS import Keyring
-from PySide6.QtCore import QLocale, QProcess, QThread, QTimer, Qt, Signal
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtCore import QLocale, QProcess, QSettings, QThread, QTimer, Qt, Signal
+from PySide6.QtGui import QActionGroup, QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout,
-    QHBoxLayout, QLabel, QLineEdit, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+    QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
-from avent_account import request_code, verify
+from avent_account import read_temperature, request_code, verify
 from region import COUNTRY_ROUTING
 
 RESOURCES = Path(getattr(sys, "_MEIPASS", Path(__file__).parent / ".build"))
@@ -108,6 +108,20 @@ class Viewer(QWidget):
         self.cameras.setAccessibleName("Camera")
         self.cameras.activated.connect(self.connect_camera)
         controls.addWidget(self.cameras, 1)
+        self.settings = QSettings("ee.local.nursery-view", SERVICE)
+        self.temperature = self.temperature_job = None
+        self.next_temperature = 0
+        button = QPushButton("Temperature")
+        menu = QMenu(button)
+        button.setMenu(menu)
+        controls.addWidget(button)
+        self.show_temperature = menu.addAction("Show on video")
+        self.show_temperature.setCheckable(True)
+        self.show_temperature.setChecked(self.settings.value("visible", True, type=bool))
+        self.show_temperature.toggled.connect(self.toggle_temperature)
+        self.units = self.choice_menu(menu, "Units", ["°C", "°F"])
+        self.corner = self.choice_menu(menu, "Position", [
+            "Top right", "Top left", "Bottom right", "Bottom left"])
         for label, fn in [("Reconnect", self.connect_camera), ("Sign out", self.sign_out)]:
             button = QPushButton(label)
             button.clicked.connect(fn)
@@ -118,6 +132,52 @@ class Viewer(QWidget):
         self.timer.setInterval(250)
         self.timer.timeout.connect(self.tick)
         self.reset_login()
+
+    def choice_menu(self, menu, name, choices):
+        submenu = menu.addMenu(name)
+        group = QActionGroup(submenu)
+        selected = self.settings.value(name, choices[0])
+        if selected not in choices:
+            selected = choices[0]
+        for choice in choices:
+            action = submenu.addAction(choice)
+            action.setCheckable(True)
+            group.addAction(action)
+            action.setChecked(choice == selected)
+
+        def changed(action):
+            self.settings.setValue(name, action.text())
+            self.paint_frame()
+
+        group.triggered.connect(changed)
+        return group
+
+    def toggle_temperature(self, enabled):
+        self.settings.setValue("visible", enabled)
+        self.temperature = None
+        self.next_temperature = 0
+        self.paint_frame()
+
+    def poll_temperature(self, now):
+        if (not self.show_temperature.isChecked() or self.temperature_job
+                or now < self.next_temperature):
+            return
+        self.next_temperature = now + 30
+        job = Work(read_temperature, (self.config, self.cameras.currentData()["camera_id"]), self)
+        self.temperature_job = job
+        job.done.connect(self.temperature_result)
+        job.failed.connect(self.temperature_failed)
+        job.finished.connect(job.deleteLater)
+        job.start()
+
+    def temperature_failed(self, _message):
+        self.temperature_result(None)
+
+    def temperature_result(self, value):
+        if self.sender() is self.temperature_job:
+            self.temperature_job = None
+            self.temperature = value
+            self.paint_frame()
 
     def reset_login(self):
         self.challenge = None
@@ -253,7 +313,10 @@ class Viewer(QWidget):
         if self.decoder and self.decoder.state() == stopped:
             return self.disconnected("Video stopped. Check the camera and reconnect.")
         if (self.last_frame and now - self.last_frame > 8) or (not self.last_frame and now - self.started > 55):
-            self.disconnected("No fresh video received. Check the camera and reconnect.")
+            return self.disconnected("No fresh video received. Check the camera and reconnect.")
+
+        if self.last_frame:
+            self.poll_temperature(now)
 
     def frames(self):
         if self.sender() is not self.decoder:
@@ -270,9 +333,32 @@ class Viewer(QWidget):
             self.paint_frame()
 
     def paint_frame(self):
-        if self.frame:
-            self.picture.setPixmap(self.frame.scaled(self.picture.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                                                     Qt.TransformationMode.SmoothTransformation))
+        if not self.frame:
+            return
+        image = self.frame.scaled(self.picture.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                  Qt.TransformationMode.SmoothTransformation)
+        if self.show_temperature.isChecked() and not image.isNull():
+            unit = self.units.checkedAction().text()
+            value = self.temperature
+            if value is not None and unit == "°F":
+                value = value * 1.8 + 32
+            text = f"{value:.1f} {unit}" if value is not None else f"— {unit}"
+            corner = self.corner.checkedAction().text()
+            with QPainter(image) as painter:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                font = painter.font()
+                font.setPixelSize(max(12, min(28, image.height() // 18)))
+                font.setBold(True)
+                painter.setFont(font)
+                rect = painter.fontMetrics().boundingRect(text).adjusted(-10, -5, 10, 5)
+                rect.moveLeft(8 if corner.endswith("left") else image.width() - rect.width() - 8)
+                rect.moveTop(8 if corner.startswith("Top") else image.height() - rect.height() - 8)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(0, 0, 0, 170))
+                painter.drawRoundedRect(rect, 7, 7)
+                painter.setPen(Qt.GlobalColor.white)
+                painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+        self.picture.setPixmap(image)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -285,6 +371,8 @@ class Viewer(QWidget):
 
     def stop_stream(self):
         self.timer.stop()
+        self.temperature = self.temperature_job = None
+        self.next_temperature = 0
         decoder, bridge = self.decoder, self.bridge
         self.decoder = self.bridge = None
         for proc in (decoder, bridge):
@@ -305,6 +393,8 @@ class Viewer(QWidget):
             event.ignore()
             return
         self.stop_stream()
+        for job in self.findChildren(Work):
+            job.wait()
         event.accept()
 
 

@@ -15,7 +15,7 @@ if [[ ! -x "$build/go/bin/go" ]]; then
     tar -xzf "$build/go.tgz" -C "$build"
 fi
 (cd "$source_dir/avent-webrtc-bridge" && GOTOOLCHAIN=local "$build/go/bin/go" build -trimpath -o "$build/bridge" .)
-if [[ ! -x "$build/venv/bin/python" ]]; then uv venv --python 3.12 "$build/venv"; fi
+if [[ ! -x "$build/venv/bin/python" ]]; then uv venv --managed-python --python 3.12 "$build/venv"; fi
 mkdir -p "$build/client"
 for module in api const payload redact region; do
     cp "$source_dir/custom_components/philips_avent/$module.py" "$build/client/"

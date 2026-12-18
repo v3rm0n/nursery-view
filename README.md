@@ -1,3 +1,5 @@
+<img src="assets/nursery-view.png" width="104" align="right" alt="">
+
 # Nursery View
 
 Always-on-top, frameless macOS viewer for Philips Avent Baby Monitor+ cameras (such as the SCD971 and SCD973), built around [AventProxy](https://github.com/thekoma/aventproxy).

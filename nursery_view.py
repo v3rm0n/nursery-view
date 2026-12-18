@@ -10,7 +10,7 @@ import time
 
 from keyring.backends.macOS import Keyring
 from PySide6.QtCore import QEvent, QLocale, QPoint, QPointF, QProcess, QRect, QRectF, QSettings, QThread, QTimer, Qt, Signal
-from PySide6.QtGui import QActionGroup, QAction, QColor, QCursor, QImage, QInputDevice, QKeySequence, QPainter, QPixmap
+from PySide6.QtGui import QActionGroup, QAction, QColor, QCursor, QIcon, QImage, QInputDevice, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout,
     QHBoxLayout, QLabel, QLineEdit, QMenu, QMenuBar, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -435,7 +435,12 @@ class Viewer(QWidget):
         login = QWidget()
         form = QFormLayout(login)
         title = QLabel("<h2>Connect your monitor</h2>")
-        form.addRow(title)
+        header = QHBoxLayout()
+        logo = QLabel()
+        logo.setPixmap(QApplication.windowIcon().pixmap(48, 48))
+        header.addWidget(logo)
+        header.addWidget(title, 1)
+        form.addRow(header)
         form.addRow(QLabel("Sign in with the account you use in Philips Avent Baby Monitor+."))
         self.email, self.password, self.code = QLineEdit(), QLineEdit(), QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
@@ -930,6 +935,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     app = QApplication(sys.argv)
     app.setApplicationName("Nursery View")
+    app.setWindowIcon(QIcon(str(Path(__file__).parent / "assets" / "nursery-view.png")))
     viewer = Viewer()
     viewer.show()
     QTimer.singleShot(0, viewer.restore)
